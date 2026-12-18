@@ -1,8 +1,8 @@
 package dev.xiaomi.stockwidget.model
 
 enum class DataProviderType(val id: String, val displayName: String) {
-    YAHOO_FREE("yahoo_free", "Yahoo Finance (\$0, No Key)"),
-    TWELVE_DATA("twelve_data", "Twelve Data Basic (\$0, Personal API Key)");
+    YAHOO_FREE("yahoo_free", "Yahoo Finance"),
+    TWELVE_DATA("twelve_data", "Twelve Data");
 
     companion object {
         fun fromId(id: String?): DataProviderType {
@@ -70,7 +70,7 @@ data class AppSettings(
 ) {
     companion object {
         const val CURRENT_SCHEMA_VERSION = 2
-        const val DEFAULT_TICKER = "ORCL"
+        const val DEFAULT_TICKER = "VOO"
     }
 }
 

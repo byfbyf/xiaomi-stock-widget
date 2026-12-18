@@ -1,7 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- 2x2 Widget surface & typography -->
     <color name="widget_bg">#FF14161A</color>
     <color name="widget_text_primary">#FFF5F6F8</color>
     <color name="widget_text_secondary">#FF8E95A2</color>
     <color name="widget_icon_muted">#FF6B7280</color>
+
+    <!-- App UI: Dark system-neutral fallback (API 26-30; overridden by Material You on API 31+) -->
+    <color name="app_bg">#FF0D0F13</color>
+    <color name="app_card_bg">#FF171A21</color>
+    <color name="app_card_stroke">#1AFFFFFF</color>
+    <color name="app_input_bg">#FF222630</color>
+    <color name="app_text_primary">#FFF2F4F8</color>
+    <color name="app_text_secondary">#FF939AA8</color>
+    <color name="app_accent">#FFE8ECF4</color>
+    <color name="app_on_accent">#FF111318</color>
+    <color name="app_tonal_bg">#FF252A35</color>
+    <color name="app_tonal_text">#FFE6E9F0</color>
+    <color name="app_banner_bg">#FF192420</color>
+    <color name="app_divider">#18FFFFFF</color>
+    <color name="app_up">#FF00C805</color>
+    <color name="app_down">#FFFF5A1F</color>
 </resources>
