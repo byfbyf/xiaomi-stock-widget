@@ -230,13 +230,21 @@ class StockParsersTest {
     }
 
     @Test
-    fun parseTwelveData_classifiesRateLimitError() {
-        val err = """{"code":429,"message":"You have run out of API credits","status":"error"}"""
+    fun parseTwelveData_classifiesRateLimitAndPlanLimitErrors() {
+        val err429 = """{"code":429,"message":"You have run out of API credits","status":"error"}"""
         try {
-            StockParsers.parseTwelveData(err, null, "VOO")
+            StockParsers.parseTwelveData(err429, null, "VOO")
             fail("Expected FetchException")
         } catch (e: FetchException) {
             assertEquals(FetchErrorKind.RATE_LIMITED, e.kind)
+        }
+
+        val err403 = """{"code":403,"message":"Available exclusively with Pro plan","status":"error"}"""
+        try {
+            StockParsers.parseTwelveData(err403, null, "0700.HK")
+            fail("Expected FetchException")
+        } catch (e: FetchException) {
+            assertEquals(FetchErrorKind.PLAN_LIMITED, e.kind)
         }
     }
 

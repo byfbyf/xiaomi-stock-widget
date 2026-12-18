@@ -220,6 +220,9 @@ object StockParsers {
         }
 
         val points = ArrayList<ChartPoint>()
+        var sessionStartSec: Long? = null
+        var sessionEndSec: Long? = null
+        var regularEndSec: Long? = null
         if (!seriesJson.isNullOrBlank()) {
             val sObj = runCatching { JSONObject(seriesJson) }.getOrNull()
             if (sObj != null && sObj.optString("status") != "error") {
@@ -238,6 +241,16 @@ object StockParsers {
                         val c = item.optString("close", "").toDoubleOrNull()?.takeIf { it > 0.0 } ?: continue
                         val epoch = runCatching { fmt.parse(dt)?.time }.getOrNull()?.div(1000L) ?: continue
                         points.add(ChartPoint(epoch, c, isExtended = isUsEastern && isOutsideUsRegular(dt)))
+                    }
+                    if (isUsEastern && lastDate.length == 10 && points.isNotEmpty()) {
+                        val regStart = runCatching { fmt.parse("$lastDate 09:30:00")?.time }.getOrNull()?.div(1000L)
+                        val regEnd = runCatching { fmt.parse("$lastDate 16:00:00")?.time }.getOrNull()?.div(1000L)
+                        val postEnd = runCatching { fmt.parse("$lastDate 20:00:00")?.time }.getOrNull()?.div(1000L)
+                        if (regStart != null && regEnd != null) {
+                            sessionStartSec = regStart
+                            regularEndSec = regEnd
+                            sessionEndSec = if (points.last().isExtended && postEnd != null) postEnd else regEnd
+                        }
                     }
                 }
             }
@@ -258,9 +271,9 @@ object StockParsers {
             quoteEpochSec = quoteEpochSec,
             fetchedAtMs = nowMs,
             points = points,
-            sessionStartSec = null,
-            sessionEndSec = null,
-            regularEndSec = null,
+            sessionStartSec = sessionStartSec,
+            sessionEndSec = sessionEndSec,
+            regularEndSec = regularEndSec,
             marketSession = session,
             delayMinutes = 0,
             isCachedFallback = false,
@@ -280,7 +293,8 @@ object StockParsers {
     private fun twelveError(q: JSONObject): FetchException {
         val code = q.optInt("code", 0)
         val kind = when (code) {
-            401, 403 -> FetchErrorKind.AUTH
+            401 -> FetchErrorKind.AUTH
+            403 -> FetchErrorKind.PLAN_LIMITED
             400, 404 -> FetchErrorKind.NOT_FOUND
             429 -> FetchErrorKind.RATE_LIMITED
             in 500..599 -> FetchErrorKind.SERVER

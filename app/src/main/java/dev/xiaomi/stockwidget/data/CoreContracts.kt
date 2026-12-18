@@ -29,6 +29,21 @@ fun interface NetworkGate {
     }
 }
 
+interface PowerSaverProbe {
+    /** True whenever system Power Saver / Battery Saver is ON (used to throttle auto-refresh cadence). */
+    fun isPowerSaveMode(): Boolean = isRestrictedInPowerSaver()
+
+    /** True when system Power Saver is ON and this app is NOT exempted from battery optimization. */
+    fun isRestrictedInPowerSaver(): Boolean
+
+    companion object {
+        val NONE = object : PowerSaverProbe {
+            override fun isPowerSaveMode(): Boolean = false
+            override fun isRestrictedInPowerSaver(): Boolean = false
+        }
+    }
+}
+
 object Clocks {
     /** Wall clock, used for data freshness / persisted timestamps. */
     val wallMs: () -> Long = { System.currentTimeMillis() }
@@ -42,6 +57,7 @@ enum class FetchErrorKind {
     TIMEOUT,
     RATE_LIMITED,
     AUTH,
+    PLAN_LIMITED,
     MISSING_KEY,
     NOT_FOUND,
     SERVER,
