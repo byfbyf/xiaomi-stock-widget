@@ -1,8 +1,16 @@
 # XiaomiStockWidget
 
-Native Kotlin **Xiaomi HyperOS 4 Global** 2×2 stackable stock widget (minimalist Robinhood-inspired layout, no brand logos, Light/Dark adaptive, intraday + pre/post-market extended hours, $0 free data sources).
+Native Kotlin **Xiaomi HyperOS 4 Global** 2×2 stackable stock widget (minimalist sparkline layout, no brand logos, Light/Dark adaptive, intraday + pre/post-market extended hours, $0 free data sources).
 
 Built and verified on a **stock, locked-bootloader, non-root Xiaomi 15 Ultra** (`OS4.0.1.0.XOAMIXM`, Android 17 / API 37) with **zero Root, zero Magisk/KernelSU/LSPosed, and zero private Launcher/App Vault modifications**.
+
+## Preview
+
+### 2×2 Stackable Widget (Light & Dark)
+![2x2 Stackable Stock Widget Preview](docs/screenshots/widget_2x2_preview.png)
+
+### Companion App (2-Column Live Grid · Day/Night + Material You)
+![Companion App UI Preview](docs/screenshots/app_ui_preview.png)
 
 ---
 
@@ -30,11 +38,11 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 ### Add to Home Screen & Widget Stack
-1. Open **XiaomiStockWidget** on the phone.
-2. Enter any ticker (default `ORCL`, plain uppercase input with autofill disabled).
-3. Tap **Add 2×2 Xiaomi Widget to Home** and confirm the system pin dialog.
+1. Open **Stock Widget** on the phone.
+2. Enter any ticker (default `VOO`, plain uppercase input with autofill disabled).
+3. Tap **+ Add** and confirm the system pin dialog.
 4. On the Home Screen, long-press the 2×2 stock card and drag it onto any existing 2×2 Xiaomi Widget Stack.
-5. Repeat with additional tickers (`NVDA`, `VOO`, etc.) to stack multiple independent 2×2 stock cards.
+5. Repeat with additional tickers (`NVDA`, `0700.HK`, `1810.HK`, etc.) to stack multiple independent 2×2 stock cards. Tap any tile in the app's 2-column grid to edit its ticker.
 
 ---
 
@@ -50,7 +58,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
   - `<intent-filter>` for `android.appwidget.action.APPWIDGET_UPDATE` and `miui.appwidget.action.APPWIDGET_UPDATE`
   - Widget label (`Stock 2x2`) distinct from app name (`XiaomiStockWidget`)
 - Root layout uses `android:id="@android:id/background"`, `match_parent` × `match_parent`, non-transparent rounded background, and **static XML Light/Dark resources** (`values/colors.xml` + `values-night/colors.xml`).
-- `res/xml/stock_widget_info.xml` uses official 2×2 dimensions (`110dp × 110dp`, `updatePeriodMillis="0"`).
+- `res/xml/stock_widget_info.xml` uses official 2×2 dimensions (`110dp × 110dp`, `updatePeriodMillis="1800000"` 30m Android fallback alongside Xiaomi exposure refresh).
 - Handles `onRestored` and `onAppWidgetOptionsChanged` (`miuiIdChanged` / `miuiIdChangedComplete`) for multi-card config migration.
 - Uses `content://com.mi.globalminusscreen.widget.external` (`isMiuiWidgetSupported`) on Global ROM where CN `com.miui.personalassistant` is absent.
 
@@ -63,13 +71,15 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 6. **Multiprocess Store & Memory Discipline**: Atomic per-file JSON storage (`stock_widget_store/`, `fsync` on config/settings, corrupt-file preservation, overlap/swap-safe idempotent ID remap, cache keyed by requested ticker + extended-hours flag, pruned at 24 files / 7 days). Dynamic sparkline bitmaps (capped ≤`360×140`) are immediately recycled after `updateAppWidget`.
 
 ### Refresh Strategy
-- **Exposure Refresh (Primary)**: When swiping to the widget on Home Screen or inside a Widget Stack (`stackFlipStable`), HyperOS Launcher dispatches `miui.appwidget.action.APPWIDGET_UPDATE` (60s local cache during trading hours, 15m when closed).
-- **Manual Refresh**: Tap the minimalist refresh icon in the top-right corner of the 2×2 card or "Refresh All" in the app (5s debounce).
+- **Exposure Refresh (Primary)**: When swiping to the widget on Home Screen or inside a Widget Stack (`stackFlipStable`), HyperOS Launcher dispatches `miui.appwidget.action.APPWIDGET_UPDATE`.
+  - **Normal mode**: **60s** cooldown while markets are open, **15m** when closed.
+  - **Power Saver mode**: Automatically throttles auto-refresh to **15m** while open and **60m** when closed to save battery. If MIUI Battery Saver blocks background network (`miuiAuto`), cards display `Power saver` while preserving the last quote/chart; tap **Battery Saver → Allow** in the app to set **No restrictions** for low-frequency Power Saver updates.
+- **Manual Refresh**: Tap the top-right refresh icon (`40dp × 40dp` hit target) or timestamp line on the 2×2 card (shows immediate `Updating…` feedback; `1.5s` debounce), or tap **Refresh** in the app.
 - **Offline / Rate-Limit Fallback**: When offline or rate-limited, no network call is attempted; the card retains the last successful quote + sparkline and displays `Cached h:mm a` (or `MMM d, h:mm a` for prior-day quotes).
 
 ### $0 Free Data Sources
-- **Default — Yahoo Finance (`v8/finance/chart`, $0, No Key)**: Single request returns quote, `currency`, `previousClose`, `fulldayPrice` (pre-market + regular + after-hours when enabled), `regularMarketTime`, and 5m intraday points (`query1` → `query2` failover on transient network/5xx/429 errors only). Note: unofficial public endpoint; timing/delay depends on exchange and is shown via the quote timestamp (plus `· Xm` if `exchangeDataDelayedBy > 0`).
-- **Optional — Twelve Data Basic ($0, Personal API Key)**: 800 requests/day, 8 requests/min (enforced client-side), authenticated via `Authorization: apikey` header, using `last_quote_at` for quote freshness. Free Basic tier US quotes reflect sample non-SIP US venues.
+- **Default — Yahoo Finance (`v8/finance/chart`, $0, No Key)**: Supports global tickers (US, HKEX `.HK`, etc.) + pre/after-hours in a single request (`query1` → `query2` failover on transient network/5xx/429 errors only). Note: unofficial public endpoint; timing/delay depends on exchange and is shown via the quote timestamp (plus `· Xm` if `exchangeDataDelayedBy > 0`).
+- **Optional — Twelve Data ($0 Basic, Personal API Key)**: 800 credits/day, 8 credits/min (enforced client-side with quota-aware 1-credit fallback + same-day sparkline reuse when refreshing >4 widgets), authenticated via `Authorization: apikey` header. Automatically falls back from `prepost=true` (Pro-only) to regular intraday 5m bars on Basic keys, and maps Yahoo exchange suffixes (e.g. `.HK → :HKEX`). Note: Twelve Data Basic free tier covers US equities/ETFs; HKEX requires Twelve Data Pro (use Yahoo Finance for free global/HK quotes).
 
 ---
 
@@ -80,10 +90,10 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - **Launcher**: `com.miui.home` `RELEASE-8.01.02.9262-261013-11161952-R` (V8 Flutter/Rust)
 - **App Vault**: `com.mi.globalminusscreen` `13.77.0` (`versionCode=20261130`)
 - **Verification**:
-  - `testDebugUnitTest`: **22/22 JVM unit tests passed** with zero compiler warnings (Yahoo regular/after-hours/weekend alignment, currency & cross-day formatting, Twelve Data header-only auth & `last_quote_at`, transient-only failover, true concurrent singleflight, late-result caching, offline `NetworkGate`, closed-market 15m cooldown, rate limiter, overlap/swap/idempotent ID remap, corrupt-config protection, multi-pin nonces, HTTPS/byte-cap/deadline transport).
-  - `dev.xiaomi.stockwidget` upgraded in-place via `adb install -r`: existing stacked widget **`appWidgetId=25` survived intact** (`zombie=false`), zero crashes in `AndroidRuntime`.
+  - `testDebugUnitTest`: **All JVM unit tests passed** with zero compiler warnings (Yahoo regular/after-hours/weekend alignment, currency & cross-day formatting, Twelve Data header-only auth, `prepost=true` 403 fallback, quota-aware 6-widget 1-credit adaptation, `.HK → :HKEX` mapping, `403 → PLAN_LIMITED`, transient-only failover, true concurrent singleflight, late-result caching, offline `NetworkGate`, Power Saver 15m/60m throttling & `Power saver` status, manual `Updating…` feedback, overlap/swap/idempotent ID remap, corrupt-config protection, multi-pin nonces, HTTPS/byte-cap/deadline transport).
+  - `dev.xiaomi.stockwidget` upgraded in-place via `adb install -r`: existing stacked widgets survived intact (`zombie=false`), zero crashes in `AndroidRuntime`.
   - `dumpsys appwidget`: `views_bitmap_memory=181440` bytes (~177 KB).
-  - `dumpsys meminfo dev.xiaomi.stockwidget:widgetProvider`: Total PSS = **`28,756 KB` (~28.1 MB)**, well below Xiaomi's 35 MB limit.
+  - `dumpsys meminfo dev.xiaomi.stockwidget:widgetProvider`: Total PSS = **`27,818 KB` (~27.2 MB)**, well below Xiaomi's 35 MB limit.
 
 ---
 
