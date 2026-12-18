@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <queries>
+        <package android:name="com.mi.globalminusscreen" />
+        <package android:name="com.miui.personalassistant" />
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.DeviceDefault.DayNight">
+
+        <!-- Official Xiaomi Widget version metadata (must be under <application>, integer >= 1) -->
+        <meta-data
+            android:name="miuiWidgetVersion"
+            android:value="1" />
+
+        <!-- Main config & pin UI: runs in main app process, NEVER in :widgetProvider -->
+        <activity
+            android:name=".ui.MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Supports Xiaomi miuiEditUri deep link (widgetId validated against bound IDs in Activity) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data
+                    android:host="dev.xiaomi.stockwidget"
+                    android:pathPrefix="/edit"
+                    android:scheme="stockwidget" />
+            </intent-filter>
+        </activity>
+
+        <!--
+            Public Xiaomi Widget Provider (class name MUST stay stable per Xiaomi pId=1584 §12.6).
+            Only accepts standard Android & Xiaomi system widget update broadcasts.
+        -->
+        <receiver
+            android:name=".widget.StockWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_stock_label"
+            android:process=":widgetProvider">
+
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="miui.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+
+            <meta-data
+                android:name="miuiWidget"
+                android:value="true" />
+
+            <meta-data
+                android:name="miuiWidgetRefresh"
+                android:value="exposure" />
+
+            <meta-data
+                android:name="miuiWidgetRefreshMinInterval"
+                android:value="60000" />
+
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/stock_widget_info" />
+        </receiver>
+
+        <!--
+            Non-exported internal command receiver in :widgetProvider.
+            Blocks third-party apps from forging manual refresh, config updates, or pin callbacks.
+        -->
+        <receiver
+            android:name=".widget.InternalWidgetCommandReceiver"
+            android:exported="false"
+            android:process=":widgetProvider" />
+    </application>
+</manifest>

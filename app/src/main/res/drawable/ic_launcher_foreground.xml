@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimalist dotted reference line -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M28,64 L32,64 M39,64 L43,64 M50,64 L54,64 M61,64 L65,64 M72,64 L76,64"
+        android:strokeColor="#557E8A9A"
+        android:strokeLineCap="round"
+        android:strokeWidth="3" />
+    <!-- Crisp rising minimalist sparkline -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M26,70 L39,60 L49,64 L64,44 L73,48 L82,34"
+        android:strokeColor="#00C805"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="5.5" />
+    <!-- Live endpoint dot -->
+    <path
+        android:fillColor="#00E676"
+        android:pathData="M82,34 m-4.5,0 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0" />
+</vector>

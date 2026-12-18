@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">XiaomiStockWidget</string>
+    <string name="widget_stock_label">Stock 2x2</string>
+    <string name="default_ticker">ORCL</string>
+    <string name="status_loading">Loading…</string>
+    <string name="price_placeholder">--</string>
+    <string name="change_placeholder">Tap to set ticker</string>
+    <string name="chart_desc">Intraday and extended-hours price chart</string>
+    <string name="refresh_desc">Refresh quote</string>
+</resources>
