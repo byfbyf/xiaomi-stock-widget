@@ -38,11 +38,13 @@ class InternalWidgetCommandReceiver : BroadcastReceiver() {
             when (action) {
                 ACTION_MANUAL_REFRESH -> {
                     val targets = if (requestedId in validIds) intArrayOf(requestedId) else validIds.toIntArray()
+                    Log.i(TAG, "MANUAL_REFRESH requestedId=$requestedId targets=${targets.contentToString()}")
                     StockWidgetProvider.refreshNow(appContext, targets, force = true, trigger = "MANUAL", deadlineAtMs = deadlineAtMs)
                 }
 
                 ACTION_CONFIG_UPDATED -> {
                     val targets = if (requestedId in validIds) intArrayOf(requestedId) else validIds.toIntArray()
+                    Log.i(TAG, "CONFIG_UPDATED requestedId=$requestedId targets=${targets.contentToString()}")
                     StockWidgetProvider.refreshNow(appContext, targets, force = force, trigger = "CONFIG_UPDATED", deadlineAtMs = deadlineAtMs)
                 }
 

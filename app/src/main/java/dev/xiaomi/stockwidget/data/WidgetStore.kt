@@ -3,6 +3,8 @@ package dev.xiaomi.stockwidget.data
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
+import android.os.PowerManager
 import android.util.Log
 import dev.xiaomi.stockwidget.model.AppSettings
 import dev.xiaomi.stockwidget.model.DataProviderType
@@ -27,10 +29,38 @@ internal class AndroidNetworkGate(context: Context) : NetworkGate {
                 ?: return true
             val net = cm.activeNetwork ?: return false
             val caps = cm.getNetworkCapabilities(net) ?: return false
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            // Do not require NET_CAPABILITY_VALIDATED: background UIDs, VPNs, and Wi-Fi transitions
+            // may transiently omit VALIDATED even when HTTPS succeeds.
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
         } catch (_: Exception) {
             true
+        }
+    }
+}
+
+internal class AndroidPowerSaverProbe(context: Context) : PowerSaverProbe {
+    private val appContext = context.applicationContext
+
+    override fun isPowerSaveMode(): Boolean {
+        return try {
+            val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+            pm.isPowerSaveMode
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    override fun isRestrictedInPowerSaver(): Boolean {
+        return try {
+            val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+            if (!pm.isPowerSaveMode) return false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                !pm.isIgnoringBatteryOptimizations(appContext.packageName)
+            } else {
+                true
+            }
+        } catch (_: Exception) {
+            false
         }
     }
 }

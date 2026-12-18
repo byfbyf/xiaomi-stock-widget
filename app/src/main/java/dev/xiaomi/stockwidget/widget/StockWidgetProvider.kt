@@ -10,7 +10,9 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import dev.xiaomi.stockwidget.data.AndroidLogger
 import dev.xiaomi.stockwidget.data.AndroidNetworkGate
+import dev.xiaomi.stockwidget.data.AndroidPowerSaverProbe
 import dev.xiaomi.stockwidget.data.Clocks
 import dev.xiaomi.stockwidget.data.ProviderRegistry
 import dev.xiaomi.stockwidget.data.WidgetRefreshCoordinator
@@ -94,7 +96,9 @@ class StockWidgetProvider : AppWidgetProvider() {
                     store = WidgetStore(context.applicationContext),
                     registry = registry,
                     fetchExecutor = fetchExecutor,
-                    networkGate = AndroidNetworkGate(context.applicationContext)
+                    networkGate = AndroidNetworkGate(context.applicationContext),
+                    powerSaverProbe = AndroidPowerSaverProbe(context.applicationContext),
+                    log = AndroidLogger
                 ).also { coordinatorInstance = it }
             }
         }

@@ -130,6 +130,7 @@ internal object WidgetRenderer {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         views.setOnClickPendingIntent(R.id.btn_refresh, refreshPi)
+        views.setOnClickPendingIntent(R.id.tv_time, refreshPi)
 
         // Tap card body -> MainActivity focused on this appWidgetId
         val editIntent = Intent(context, MainActivity::class.java).apply {

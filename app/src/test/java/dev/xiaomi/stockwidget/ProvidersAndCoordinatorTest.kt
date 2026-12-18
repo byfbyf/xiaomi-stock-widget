@@ -6,6 +6,7 @@ import dev.xiaomi.stockwidget.data.HttpResponse
 import dev.xiaomi.stockwidget.data.HttpTransport
 import dev.xiaomi.stockwidget.data.MarketDataProvider
 import dev.xiaomi.stockwidget.data.NetworkGate
+import dev.xiaomi.stockwidget.data.PowerSaverProbe
 import dev.xiaomi.stockwidget.data.ProviderRegistry
 import dev.xiaomi.stockwidget.data.ProviderRequestContext
 import dev.xiaomi.stockwidget.data.QuoteStoreBackend
@@ -299,5 +300,206 @@ class ProvidersAndCoordinatorTest {
         } finally {
             exec.shutdownNow()
         }
+    }
+
+    @Test
+    fun twelveDataProvider_fallsBackFromPrepost403AndCachesUnsupported() {
+        val seenUrls = mutableListOf<String>()
+        val validKey = "ABCDEF0123456789ABCDEF0123456789"
+        val transport = object : HttpTransport {
+            override fun get(url: String, headers: Map<String, String>, deadlineAtMs: Long): HttpResponse {
+                seenUrls.add(url)
+                return when {
+                    url.contains("/quote") ->
+                        HttpResponse(200, """{"symbol":"ORCL","close":"119.69","previous_close":"120.01","last_quote_at":1797616680}""")
+                    url.contains("prepost=true") ->
+                        HttpResponse(200, """{"code":403,"message":"prepost is available exclusively with Pro plan","status":"error"}""")
+                    else ->
+                        HttpResponse(
+                            200,
+                            """{"meta":{"exchange_timezone":"America/New_York"},"values":[{"datetime":"2026-12-18 10:00:00","close":"119.69"},{"datetime":"2026-12-18 09:55:00","close":"119.50"}]}"""
+                        )
+                }
+            }
+        }
+
+        val provider = TwelveDataProvider(transport)
+        val first = provider.fetchQuote("ORCL", ProviderRequestContext(apiKey = validKey, includeExtendedHours = true))
+        assertEquals("Should fall back to regular intraday chart", 2, first.points.size)
+        assertNotNull(first.sessionStartSec)
+        assertNotNull(first.sessionEndSec)
+
+        // Second call with the same key must NOT retry prepost=true (saves 1 credit).
+        seenUrls.clear()
+        val second = provider.fetchQuote("VOO", ProviderRequestContext(apiKey = validKey, includeExtendedHours = true))
+        assertEquals(2, second.points.size)
+        assertEquals(2, seenUrls.size)
+        assertFalse(seenUrls.any { it.contains("prepost=true") })
+    }
+
+    @Test
+    fun refreshCoordinator_sixWidgetsOnTwelveData8PerMin_adaptsToQuoteOnlyWithoutRateLimit() {
+        val wall = AtomicLong(1_797_616_800_000L)
+        val mono = AtomicLong(10_000L)
+        val chartCalls = AtomicInteger(0)
+        val quoteCalls = AtomicInteger(0)
+
+        val store = FakeStore(
+            currentSettings = AppSettings(providerType = DataProviderType.TWELVE_DATA, twelveDataApiKey = "ABCDEF0123456789"),
+            bindings = mutableMapOf(1 to "ORCL", 2 to "VOO", 3 to "NVDA", 4 to "CRWV", 5 to "AAPL", 6 to "MSFT")
+        )
+        val provider = object : MarketDataProvider {
+            override val type = DataProviderType.TWELVE_DATA
+            override val requestCost = 1
+            override val chartCost = 1
+            override val rateLimits = listOf(RateLimit(capacity = 8, windowMs = 60_000L))
+            override fun fetchQuote(ticker: String, requestContext: ProviderRequestContext): StockQuoteData {
+                quoteCalls.incrementAndGet()
+                if (requestContext.allowChartFetch) chartCalls.incrementAndGet()
+                return sampleQuote(ticker, 100.0, wall.get())
+            }
+        }
+
+        val exec = Executors.newFixedThreadPool(2)
+        try {
+            val coord = WidgetRefreshCoordinator(
+                store = store,
+                registry = ProviderRegistry(listOf(provider)),
+                fetchExecutor = exec,
+                wallMs = wall::get,
+                monotonicMs = mono::get
+            )
+            val renders = mutableListOf<WidgetRenderPayload>()
+            coord.refreshWidgets(intArrayOf(1, 2, 3, 4, 5, 6), force = true, trigger = "MANUAL") { renders.add(it) }
+
+            // All 6 tickers get live quotes (6 credits) + first 2 also get charts (2 credits) = 8/8 credits, 0 rate-limited!
+            assertEquals(6, quoteCalls.get())
+            assertEquals(2, chartCalls.get())
+            for (id in 1..6) {
+                assertNotNull("Widget #$id must have live quote", renders.last { it.appWidgetId == id }.quote)
+            }
+        } finally {
+            exec.shutdownNow()
+        }
+    }
+
+    @Test
+    fun refreshCoordinator_manualFeedbackAndPowerSaverNotice() {
+        val wall = AtomicLong(1_000_000L)
+        val mono = AtomicLong(10_000L)
+        var online = true
+        var powerSaver = false
+
+        val store = FakeStore(bindings = mutableMapOf(1 to "ORCL"))
+        store.saveCachedQuote(DataProviderType.YAHOO_FREE, "ORCL", true, sampleQuote("ORCL", 120.0, wall.get() - 10_000L))
+
+        val provider = object : MarketDataProvider {
+            override val type = DataProviderType.YAHOO_FREE
+            override fun fetchQuote(ticker: String, requestContext: ProviderRequestContext): StockQuoteData {
+                return sampleQuote(ticker, 121.5, wall.get())
+            }
+        }
+
+        val exec = Executors.newFixedThreadPool(2)
+        try {
+            val coord = WidgetRefreshCoordinator(
+                store = store,
+                registry = ProviderRegistry(listOf(provider)),
+                fetchExecutor = exec,
+                networkGate = NetworkGate { online },
+                powerSaverProbe = object : PowerSaverProbe {
+                    override fun isPowerSaveMode(): Boolean = powerSaver
+                    override fun isRestrictedInPowerSaver(): Boolean = powerSaver
+                },
+                wallMs = wall::get,
+                monotonicMs = mono::get
+            )
+
+            // Manual refresh with existing cache renders "Updating…" immediately before live result arrives.
+            val manualRenders = mutableListOf<WidgetRenderPayload>()
+            coord.refreshWidgets(intArrayOf(1), force = true, trigger = "MANUAL") { manualRenders.add(it) }
+            assertEquals("Updating…", manualRenders.first().statusOverride)
+            assertEquals(121.5, manualRenders.last().quote!!.price, 0.001)
+
+            // Under Power Saver with blocked network, widget surfaces "Power saver" while preserving cached price.
+            wall.addAndGet(120_000L)
+            mono.addAndGet(120_000L)
+            online = false
+            powerSaver = true
+            val psRenders = mutableListOf<WidgetRenderPayload>()
+            coord.refreshWidgets(intArrayOf(1), force = false, trigger = "MIUI_EXPOSURE") { psRenders.add(it) }
+            // Within 15m Power Saver cooldown -> throttled without even attempting network!
+            assertEquals(1, psRenders.size)
+
+            // After 16m in Power Saver -> allowed to try, sees blocked network -> surfaces "Power saver".
+            wall.addAndGet(16 * 60_000L)
+            mono.addAndGet(16 * 60_000L)
+            val psBlocked = mutableListOf<WidgetRenderPayload>()
+            coord.refreshWidgets(intArrayOf(1), force = false, trigger = "MIUI_EXPOSURE") { psBlocked.add(it) }
+            assertEquals("Power saver", psBlocked.last().statusOverride)
+            assertEquals(121.5, psBlocked.last().quote!!.price, 0.001)
+            assertTrue(psBlocked.last().quote!!.isCachedFallback)
+        } finally {
+            exec.shutdownNow()
+        }
+    }
+
+    @Test
+    fun refreshCoordinator_powerSaveModeThrottlesAutoRefreshButAllowsManual() {
+        val wall = AtomicLong(1_000_000L)
+        val mono = AtomicLong(10_000L)
+        val fetches = AtomicInteger(0)
+        val store = FakeStore(bindings = mutableMapOf(1 to "ORCL"))
+        val provider = object : MarketDataProvider {
+            override val type = DataProviderType.YAHOO_FREE
+            override fun fetchQuote(ticker: String, requestContext: ProviderRequestContext): StockQuoteData {
+                return sampleQuote(ticker, 100.0 + fetches.incrementAndGet(), wall.get())
+            }
+        }
+        val powerSaveNotRestricted = object : PowerSaverProbe {
+            override fun isPowerSaveMode(): Boolean = true
+            override fun isRestrictedInPowerSaver(): Boolean = false
+        }
+
+        val exec = Executors.newFixedThreadPool(2)
+        try {
+            val coord = WidgetRefreshCoordinator(
+                store = store,
+                registry = ProviderRegistry(listOf(provider)),
+                fetchExecutor = exec,
+                powerSaverProbe = powerSaveNotRestricted,
+                wallMs = wall::get,
+                monotonicMs = mono::get
+            )
+            // Initial fetch
+            coord.refreshWidgets(intArrayOf(1), force = false, trigger = "MIUI_EXPOSURE") {}
+            assertEquals(1, fetches.get())
+
+            // 5 minutes later (> 60s normal cooldown, < 15m power-save cooldown) -> MUST skip auto-refresh!
+            wall.addAndGet(5 * 60_000L)
+            mono.addAndGet(5 * 60_000L)
+            coord.refreshWidgets(intArrayOf(1), force = false, trigger = "MIUI_EXPOSURE") {}
+            assertEquals("Power saver must throttle auto-refresh to 15m", 1, fetches.get())
+
+            // Explicit manual tap -> MUST still refresh immediately!
+            coord.refreshWidgets(intArrayOf(1), force = true, trigger = "MANUAL") {}
+            assertEquals(2, fetches.get())
+
+            // 16 minutes after manual refresh -> auto-refresh allowed again.
+            wall.addAndGet(16 * 60_000L)
+            mono.addAndGet(16 * 60_000L)
+            coord.refreshWidgets(intArrayOf(1), force = false, trigger = "MIUI_EXPOSURE") {}
+            assertEquals(3, fetches.get())
+        } finally {
+            exec.shutdownNow()
+        }
+    }
+
+    @Test
+    fun twelveDataProvider_mapsYahooExchangeSuffixesWithoutTouchingUsShareClasses() {
+        assertEquals("0700:HKEX", TwelveDataProvider.toTwelveDataSymbol("0700.HK"))
+        assertEquals("1810:HKEX", TwelveDataProvider.toTwelveDataSymbol("1810.HK"))
+        assertEquals("BRK.B", TwelveDataProvider.toTwelveDataSymbol("BRK.B"))
+        assertEquals("ORCL", TwelveDataProvider.toTwelveDataSymbol("ORCL"))
     }
 }
