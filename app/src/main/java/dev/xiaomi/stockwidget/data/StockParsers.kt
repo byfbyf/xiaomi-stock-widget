@@ -60,6 +60,7 @@ object StockParsers {
         val regularMarketTime = meta.optLong("regularMarketTime", nowSec)
         val delayMinutes = meta.optInt("exchangeDataDelayedBy", 0).coerceIn(0, 24 * 60)
         val currency = meta.optString("currency", "").trim().takeIf { it.isNotEmpty() && it.length <= 8 }
+        val exchangeTz = meta.optString("exchangeTimezoneName", "").trim().ifBlank { null }
 
         val tp = meta.optJSONObject("currentTradingPeriod")
         val current = Periods(
@@ -169,7 +170,8 @@ object StockParsers {
             isCachedFallback = false,
             currency = currency,
             tradingWindowStartSec = windowStart,
-            tradingWindowEndSec = windowEnd
+            tradingWindowEndSec = windowEnd,
+            exchangeTimezone = exchangeTz
         )
     }
 
@@ -223,11 +225,13 @@ object StockParsers {
         var sessionStartSec: Long? = null
         var sessionEndSec: Long? = null
         var regularEndSec: Long? = null
+        var exchangeTz: String? = null
         if (!seriesJson.isNullOrBlank()) {
             val sObj = runCatching { JSONObject(seriesJson) }.getOrNull()
             if (sObj != null && sObj.optString("status") != "error") {
                 val tzId = sObj.optJSONObject("meta")?.optString("exchange_timezone", "")?.ifBlank { null }
                     ?: US_EASTERN
+                exchangeTz = tzId
                 val tz = TimeZone.getTimeZone(tzId)
                 val isUsEastern = tz.id == US_EASTERN
                 val values = sObj.optJSONArray("values")
@@ -277,7 +281,8 @@ object StockParsers {
             marketSession = session,
             delayMinutes = 0,
             isCachedFallback = false,
-            currency = currency
+            currency = currency,
+            exchangeTimezone = exchangeTz
         )
     }
 

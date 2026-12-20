@@ -5,7 +5,9 @@ import dev.xiaomi.stockwidget.data.FetchException
 import dev.xiaomi.stockwidget.data.StockParsers
 import dev.xiaomi.stockwidget.model.ApiKeySanitizer
 import dev.xiaomi.stockwidget.model.MarketSession
+import dev.xiaomi.stockwidget.model.StockQuoteData
 import dev.xiaomi.stockwidget.model.TickerSanitizer
+import dev.xiaomi.stockwidget.widget.MarketCalendar
 import dev.xiaomi.stockwidget.widget.WidgetFormatting
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,6 +15,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.util.Calendar
 import java.util.TimeZone
 
 class StockParsersTest {
@@ -261,5 +264,44 @@ class StockParsersTest {
         assertEquals("$0.4520", WidgetFormatting.formatPrice(0.452, "USD"))
         assertEquals("p452.00", WidgetFormatting.formatPrice(452.0, "GBp"))
         assertEquals("£452.00", WidgetFormatting.formatPrice(452.0, "GBP"))
+    }
+
+    @Test
+    fun marketCalendar_handlesPerExchangeWeekendsAndWeekdayHolidays() {
+        fun utcMs(year: Int, monthZeroBased: Int, day: Int, hour: Int, minute: Int, tzId: String): Long {
+            return Calendar.getInstance(TimeZone.getTimeZone(tzId)).apply {
+                clear()
+                set(year, monthZeroBased, day, hour, minute, 0)
+            }.timeInMillis
+        }
+
+        // Sunday Dec 20, 2026 20:30 EST == Monday Dec 21, 2026 09:30 HKT
+        val sunNightEst = utcMs(2026, Calendar.DECEMBER, 20, 20, 30, "America/New_York")
+        assertTrue("US stock is still Sunday -> calm mode", MarketCalendar.isNonTradingDay(null, "VOO", sunNightEst))
+        assertFalse("HK stock is Monday 09:30 HKT -> active", MarketCalendar.isNonTradingDay(null, "0700.HK", sunNightEst))
+
+        // Weekday holiday: Thursday Dec 24/25-style gap where last quote is Wed and next window starts Fri.
+        val wedCloseSec = utcMs(2026, Calendar.NOVEMBER, 25, 16, 0, "America/New_York") / 1000L
+        val thuNoonMs = utcMs(2026, Calendar.NOVEMBER, 26, 12, 0, "America/New_York")
+        val friPreStartSec = utcMs(2026, Calendar.NOVEMBER, 27, 4, 0, "America/New_York") / 1000L
+        val friPostEndSec = utcMs(2026, Calendar.NOVEMBER, 27, 20, 0, "America/New_York") / 1000L
+        val holidayQuote = StockQuoteData(
+            symbol = "VOO",
+            price = 668.0,
+            previousClose = 660.0,
+            change = 8.0,
+            changePercent = 1.21,
+            quoteEpochSec = wedCloseSec,
+            fetchedAtMs = thuNoonMs,
+            points = emptyList(),
+            sessionStartSec = null,
+            sessionEndSec = null,
+            marketSession = MarketSession.CLOSED,
+            tradingWindowStartSec = friPreStartSec,
+            tradingWindowEndSec = friPostEndSec,
+            exchangeTimezone = "America/New_York"
+        )
+        assertTrue("Thanksgiving Thursday gap must be detected as non-trading day", MarketCalendar.isNonTradingDay(holidayQuote, "VOO", thuNoonMs))
+        assertFalse("Friday morning must resume trading display", MarketCalendar.isNonTradingDay(holidayQuote, "VOO", (friPreStartSec + 3600L) * 1000L))
     }
 }

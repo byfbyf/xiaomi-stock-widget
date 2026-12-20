@@ -46,7 +46,9 @@ data class StockQuoteData(
      * Used to pick a long refresh cooldown while the market is closed (battery).
      */
     val tradingWindowStartSec: Long? = null,
-    val tradingWindowEndSec: Long? = null
+    val tradingWindowEndSec: Long? = null,
+    /** IANA exchange timezone (e.g. America/New_York, Asia/Hong_Kong) for non-trading day detection. */
+    val exchangeTimezone: String? = null
 )
 
 data class WidgetConfig(

@@ -10,6 +10,7 @@ import android.util.Log
 import android.widget.RemoteViews
 import dev.xiaomi.stockwidget.R
 import dev.xiaomi.stockwidget.data.WidgetRenderPayload
+import dev.xiaomi.stockwidget.model.StockQuoteData
 import dev.xiaomi.stockwidget.ui.MainActivity
 import dev.xiaomi.stockwidget.ui.SparklineRenderer
 import java.text.SimpleDateFormat
@@ -80,6 +81,52 @@ internal object WidgetFormatting {
     }
 }
 
+internal object MarketCalendar {
+
+    /**
+     * Returns true when [nowMs] falls on a weekend (Saturday/Sunday) or a detected exchange holiday
+     * in the stock's own exchange timezone.
+     */
+    fun isNonTradingDay(
+        quote: StockQuoteData?,
+        ticker: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val tz = resolveTimeZone(quote?.exchangeTimezone, ticker)
+        val nowCal = Calendar.getInstance(tz).apply { timeInMillis = nowMs }
+        val dow = nowCal.get(Calendar.DAY_OF_WEEK)
+        if (dow == Calendar.SATURDAY || dow == Calendar.SUNDAY) return true
+
+        // Weekday holiday detection via upstream trading window: if the latest quote is from a
+        // prior exchange day AND the next trading window starts on a future exchange day, today is a holiday.
+        val winStartSec = quote?.tradingWindowStartSec
+        if (quote != null && winStartSec != null && winStartSec > 0L) {
+            val nowDay = dayKey(nowCal)
+            val quoteDay = dayKey(Calendar.getInstance(tz).apply { timeInMillis = quote.quoteEpochSec * 1000L })
+            val nextWinDay = dayKey(Calendar.getInstance(tz).apply { timeInMillis = winStartSec * 1000L })
+            if (nowDay > quoteDay && nowDay < nextWinDay) return true
+        }
+        return false
+    }
+
+    private fun resolveTimeZone(exchangeTz: String?, ticker: String): TimeZone {
+        if (!exchangeTz.isNullOrBlank()) return TimeZone.getTimeZone(exchangeTz)
+        val upper = ticker.uppercase(Locale.US)
+        val id = when {
+            upper.endsWith(".HK") || upper.endsWith(":HKEX") -> "Asia/Hong_Kong"
+            upper.endsWith(".SS") || upper.endsWith(".SZ") -> "Asia/Shanghai"
+            upper.endsWith(".T") || upper.endsWith(":TSE") -> "Asia/Tokyo"
+            upper.endsWith(".L") || upper.endsWith(":LSE") -> "Europe/London"
+            upper.endsWith(".SI") -> "Asia/Singapore"
+            upper.endsWith(".AX") -> "Australia/Sydney"
+            else -> "America/New_York"
+        }
+        return TimeZone.getTimeZone(id)
+    }
+
+    private fun dayKey(cal: Calendar): Int = cal.get(Calendar.YEAR) * 1000 + cal.get(Calendar.DAY_OF_YEAR)
+}
+
 internal object WidgetRenderer {
 
     private const val TAG = "XiaomiStockWidget"
@@ -88,10 +135,18 @@ internal object WidgetRenderer {
         val appWidgetId = payload.appWidgetId
         val data = payload.quote
         val views = RemoteViews(context.packageName, R.layout.widget_stock_2x2)
+        val calmNonTrading = MarketCalendar.isNonTradingDay(data, payload.ticker)
 
         views.setTextViewText(R.id.tv_ticker, data?.symbol ?: payload.ticker)
 
-        if (data != null) {
+        if (calmNonTrading) {
+            // Ultra-minimalist non-trading day card: ticker + quiet dotted baseline + neutral dash only.
+            views.setTextViewText(R.id.tv_time, "")
+            views.setTextViewText(R.id.tv_price, "—")
+            views.setTextColor(R.id.tv_price, SparklineRenderer.COLOR_NEUTRAL)
+            views.setTextViewText(R.id.tv_change, "")
+            views.setTextColor(R.id.tv_change, SparklineRenderer.COLOR_NEUTRAL)
+        } else if (data != null) {
             val isUp = data.change >= 0.0
             val accentColor = if (isUp) SparklineRenderer.COLOR_UP else SparklineRenderer.COLOR_DOWN
 
@@ -170,7 +225,7 @@ internal object WidgetRenderer {
             Log.w(TAG, "getAppWidgetOptions skipped: ${e.javaClass.simpleName}")
         }
 
-        val bmp = SparklineRenderer.render(data, chartW, chartH)
+        val bmp = SparklineRenderer.render(if (calmNonTrading) null else data, chartW, chartH)
         try {
             views.setImageViewBitmap(R.id.iv_chart, bmp)
             manager.updateAppWidget(appWidgetId, views)

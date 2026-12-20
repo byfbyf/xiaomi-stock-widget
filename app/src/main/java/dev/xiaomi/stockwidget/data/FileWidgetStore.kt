@@ -407,7 +407,8 @@ class FileWidgetStore(
                 isCachedFallback = false,
                 currency = obj.optString("currency", "").ifBlank { null },
                 tradingWindowStartSec = optPositiveLong(obj, "windowStartSec"),
-                tradingWindowEndSec = optPositiveLong(obj, "windowEndSec")
+                tradingWindowEndSec = optPositiveLong(obj, "windowEndSec"),
+                exchangeTimezone = obj.optString("exchangeTz", "").ifBlank { null }
             )
         } catch (e: Exception) {
             log.w("cached quote parse failed: ${e.javaClass.simpleName}")
@@ -443,6 +444,7 @@ class FileWidgetStore(
             data.currency?.let { put("currency", it) }
             data.tradingWindowStartSec?.let { put("windowStartSec", it) }
             data.tradingWindowEndSec?.let { put("windowEndSec", it) }
+            data.exchangeTimezone?.let { put("exchangeTz", it) }
             put("marketSession", data.marketSession.name)
             put("delayMinutes", data.delayMinutes)
         }
