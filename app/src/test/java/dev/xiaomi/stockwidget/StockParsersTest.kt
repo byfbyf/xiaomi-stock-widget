@@ -267,7 +267,7 @@ class StockParsersTest {
     }
 
     @Test
-    fun marketCalendar_handlesPerExchangeWeekendsAndWeekdayHolidays() {
+    fun marketCalendar_handlesPerExchangeWeekendsPreOpenAndHolidays() {
         fun utcMs(year: Int, monthZeroBased: Int, day: Int, hour: Int, minute: Int, tzId: String): Long {
             return Calendar.getInstance(TimeZone.getTimeZone(tzId)).apply {
                 clear()
@@ -275,33 +275,76 @@ class StockParsersTest {
             }.timeInMillis
         }
 
-        // Sunday Dec 20, 2026 20:30 EST == Monday Dec 21, 2026 09:30 HKT
-        val sunNightEst = utcMs(2026, Calendar.DECEMBER, 20, 20, 30, "America/New_York")
-        assertTrue("US stock is still Sunday -> calm mode", MarketCalendar.isNonTradingDay(null, "VOO", sunNightEst))
-        assertFalse("HK stock is Monday 09:30 HKT -> active", MarketCalendar.isNonTradingDay(null, "0700.HK", sunNightEst))
-
-        // Weekday holiday: Thursday Dec 24/25-style gap where last quote is Wed and next window starts Fri.
-        val wedCloseSec = utcMs(2026, Calendar.NOVEMBER, 25, 16, 0, "America/New_York") / 1000L
-        val thuNoonMs = utcMs(2026, Calendar.NOVEMBER, 26, 12, 0, "America/New_York")
-        val friPreStartSec = utcMs(2026, Calendar.NOVEMBER, 27, 4, 0, "America/New_York") / 1000L
-        val friPostEndSec = utcMs(2026, Calendar.NOVEMBER, 27, 20, 0, "America/New_York") / 1000L
-        val holidayQuote = StockQuoteData(
-            symbol = "VOO",
-            price = 668.0,
-            previousClose = 660.0,
-            change = 8.0,
-            changePercent = 1.21,
-            quoteEpochSec = wedCloseSec,
-            fetchedAtMs = thuNoonMs,
+        fun makeQuote(symbol: String, quoteSec: Long, winStartSec: Long?, winEndSec: Long?, tz: String) = StockQuoteData(
+            symbol = symbol,
+            price = 141.77,
+            previousClose = 137.77,
+            change = 4.0,
+            changePercent = 2.90,
+            quoteEpochSec = quoteSec,
+            fetchedAtMs = quoteSec * 1000L,
             points = emptyList(),
             sessionStartSec = null,
             sessionEndSec = null,
             marketSession = MarketSession.CLOSED,
-            tradingWindowStartSec = friPreStartSec,
-            tradingWindowEndSec = friPostEndSec,
-            exchangeTimezone = "America/New_York"
+            tradingWindowStartSec = winStartSec,
+            tradingWindowEndSec = winEndSec,
+            exchangeTimezone = tz
         )
-        assertTrue("Thanksgiving Thursday gap must be detected as non-trading day", MarketCalendar.isNonTradingDay(holidayQuote, "VOO", thuNoonMs))
-        assertFalse("Friday morning must resume trading display", MarketCalendar.isNonTradingDay(holidayQuote, "VOO", (friPreStartSec + 3600L) * 1000L))
+
+        // 1. Exact live reproducer: Sun Dec 20 21:51 PST == Mon Dec 21 00:51 EST == Mon Dec 21 13:51 HKT.
+        val mon0051Est = utcMs(2026, Calendar.DECEMBER, 21, 0, 51, "America/New_York")
+        val friCloseSec = utcMs(2026, Calendar.DECEMBER, 18, 19, 59, "America/New_York") / 1000L
+        val monPreOpenSec = utcMs(2026, Calendar.DECEMBER, 21, 4, 0, "America/New_York") / 1000L
+        val monPostEndSec = utcMs(2026, Calendar.DECEMBER, 21, 20, 0, "America/New_York") / 1000L
+        val friPreOpenSec = utcMs(2026, Calendar.DECEMBER, 18, 4, 0, "America/New_York") / 1000L
+        val hkMonOpenSec = utcMs(2026, Calendar.DECEMBER, 21, 9, 0, "Asia/Hong_Kong") / 1000L
+        val hkMonQuoteSec = utcMs(2026, Calendar.DECEMBER, 21, 12, 0, "Asia/Hong_Kong") / 1000L
+
+        val freshNvda = makeQuote("NVDA", friCloseSec, monPreOpenSec, monPostEndSec, "America/New_York")
+        val staleVoo = makeQuote("VOO", friCloseSec, friPreOpenSec, friCloseSec, "America/New_York")
+        val twelveDataNvda = makeQuote("NVDA", friCloseSec, null, null, "America/New_York")
+        val liveHk = makeQuote("0700.HK", hkMonQuoteSec, hkMonOpenSec, hkMonOpenSec + 25_200L, "Asia/Hong_Kong")
+
+        assertTrue("Fresh US quote on Mon 00:51 EST (before 04:00 pre-market) must stay calm",
+            MarketCalendar.isNonTradingDay(freshNvda, "NVDA", mon0051Est))
+        assertTrue("Stale Friday US cache on Mon 00:51 EST must stay calm",
+            MarketCalendar.isNonTradingDay(staleVoo, "VOO", mon0051Est))
+        assertTrue("Twelve Data US quote without window on Mon 00:51 EST must stay calm",
+            MarketCalendar.isNonTradingDay(twelveDataNvda, "NVDA", mon0051Est))
+        assertFalse("HK stock on Mon 13:51 HKT must be active",
+            MarketCalendar.isNonTradingDay(liveHk, "0700.HK", mon0051Est))
+
+        // 2. Monday 04:05 EST (pre-market opened) -> US resumes active display!
+        val mon0405Est = utcMs(2026, Calendar.DECEMBER, 21, 4, 5, "America/New_York")
+        assertFalse("US stock must wake up once Monday pre-market opens",
+            MarketCalendar.isNonTradingDay(freshNvda, "NVDA", mon0405Est))
+
+        // 3. Normal weekday overnight (Tue Dec 22 00:51 EST with Mon Dec 21 quote) -> NOT calm!
+        val tue0051Est = utcMs(2026, Calendar.DECEMBER, 22, 0, 51, "America/New_York")
+        val monCloseSec = utcMs(2026, Calendar.DECEMBER, 21, 19, 59, "America/New_York") / 1000L
+        val tuePreOpenSec = utcMs(2026, Calendar.DECEMBER, 22, 4, 0, "America/New_York") / 1000L
+        val tueNvda = makeQuote("NVDA", monCloseSec, tuePreOpenSec, tuePreOpenSec + 57_600L, "America/New_York")
+        assertFalse("Normal Tuesday overnight must keep showing Monday's close",
+            MarketCalendar.isNonTradingDay(tueNvda, "NVDA", tue0051Est))
+
+        // 4. Weekday holiday (Thanksgiving Thu) AND Black Friday 00:51 EST pre-open -> BOTH calm, resumes Fri 04:00 EST!
+        val wedCloseSec = utcMs(2026, Calendar.NOVEMBER, 25, 16, 0, "America/New_York") / 1000L
+        val thuNoonMs = utcMs(2026, Calendar.NOVEMBER, 26, 12, 0, "America/New_York")
+        val fri0051Est = utcMs(2026, Calendar.NOVEMBER, 27, 0, 51, "America/New_York")
+        val friPreStartSec = utcMs(2026, Calendar.NOVEMBER, 27, 4, 0, "America/New_York") / 1000L
+        val friPostEndSec = utcMs(2026, Calendar.NOVEMBER, 27, 20, 0, "America/New_York") / 1000L
+        val holidayQuote = makeQuote("VOO", wedCloseSec, friPreStartSec, friPostEndSec, "America/New_York")
+
+        assertTrue("Thanksgiving Thursday must be calm", MarketCalendar.isNonTradingDay(holidayQuote, "VOO", thuNoonMs))
+        assertTrue("Black Friday 00:51 EST before open must stay calm", MarketCalendar.isNonTradingDay(holidayQuote, "VOO", fri0051Est))
+        assertFalse("Black Friday 05:00 EST after pre-open must resume", MarketCalendar.isNonTradingDay(holidayQuote, "VOO", (friPreStartSec + 3600L) * 1000L))
+
+        // 5. Year rollover (Thu Dec 31 -> Fri Jan 1 normal weekday diff == 1, NOT miscomputed as 636!).
+        val dec31CloseSec = utcMs(2026, Calendar.DECEMBER, 31, 16, 0, "America/New_York") / 1000L
+        val jan1Morning = utcMs(2027, Calendar.JANUARY, 1, 1, 0, "America/New_York")
+        val jan4PreOpenSec = utcMs(2027, Calendar.JANUARY, 4, 4, 0, "America/New_York") / 1000L
+        val newYearHoliday = makeQuote("VOO", dec31CloseSec, jan4PreOpenSec, jan4PreOpenSec + 57_600L, "America/New_York")
+        assertTrue("New Year's Day (Jan 1) holiday must be calm", MarketCalendar.isNonTradingDay(newYearHoliday, "VOO", jan1Morning))
     }
 }

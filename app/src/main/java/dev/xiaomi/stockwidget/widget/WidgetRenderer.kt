@@ -14,6 +14,9 @@ import dev.xiaomi.stockwidget.model.StockQuoteData
 import dev.xiaomi.stockwidget.ui.MainActivity
 import dev.xiaomi.stockwidget.ui.SparklineRenderer
 import java.text.SimpleDateFormat
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.ZoneId
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
@@ -84,33 +87,78 @@ internal object WidgetFormatting {
 internal object MarketCalendar {
 
     /**
-     * Returns true when [nowMs] falls on a weekend (Saturday/Sunday) or a detected exchange holiday
-     * in the stock's own exchange timezone.
+     * Returns true when [nowMs] is in a weekend/holiday rest period for this ticker's exchange:
+     * 1. Saturday or Sunday in the exchange's own timezone.
+     * 2. A weekday exchange holiday (last quote is from a prior day AND next trading window is on a future day).
+     * 3. The pre-open gap on the first trading day after a weekend or holiday (e.g. Monday 00:50 EST /
+     *    Sunday 21:50 PST before US pre-market opens at 04:00 EST, while the latest quote is still Friday).
+     *    Normal weekday overnights (e.g. Tuesday 00:50 EST with Monday's quote) stay active.
      */
     fun isNonTradingDay(
         quote: StockQuoteData?,
         ticker: String,
         nowMs: Long = System.currentTimeMillis()
     ): Boolean {
-        val tz = resolveTimeZone(quote?.exchangeTimezone, ticker)
-        val nowCal = Calendar.getInstance(tz).apply { timeInMillis = nowMs }
-        val dow = nowCal.get(Calendar.DAY_OF_WEEK)
-        if (dow == Calendar.SATURDAY || dow == Calendar.SUNDAY) return true
+        val zone = resolveZoneId(quote?.exchangeTimezone, ticker)
+        val nowZdt = Instant.ofEpochMilli(nowMs).atZone(zone)
+        val dow = nowZdt.dayOfWeek
+        if (dow == DayOfWeek.SATURDAY || dow == DayOfWeek.SUNDAY) return true
 
-        // Weekday holiday detection via upstream trading window: if the latest quote is from a
-        // prior exchange day AND the next trading window starts on a future exchange day, today is a holiday.
-        val winStartSec = quote?.tradingWindowStartSec
-        if (quote != null && winStartSec != null && winStartSec > 0L) {
-            val nowDay = dayKey(nowCal)
-            val quoteDay = dayKey(Calendar.getInstance(tz).apply { timeInMillis = quote.quoteEpochSec * 1000L })
-            val nextWinDay = dayKey(Calendar.getInstance(tz).apply { timeInMillis = winStartSec * 1000L })
-            if (nowDay > quoteDay && nowDay < nextWinDay) return true
+        val nowSec = nowMs / 1000L
+        val nowDate = nowZdt.toLocalDate()
+        val nowEpochDay = nowDate.toEpochDay()
+        val winStartSec = quote?.tradingWindowStartSec?.takeIf { it > 0L }
+
+        if (quote != null) {
+            val quoteDate = Instant.ofEpochSecond(quote.quoteEpochSec).atZone(zone).toLocalDate()
+            val daysSinceQuote = nowEpochDay - quoteDate.toEpochDay()
+
+            // If we have an upstream trading window, check both weekday holidays and post-weekend pre-open.
+            if (winStartSec != null) {
+                val winStartDate = Instant.ofEpochSecond(winStartSec).atZone(zone).toLocalDate()
+                val winStartEpochDay = winStartDate.toEpochDay()
+
+                // Weekday holiday: last quote was before today, and next trading window isn't until a future day.
+                if (nowEpochDay > quoteDate.toEpochDay() && nowEpochDay < winStartEpochDay) {
+                    return true
+                }
+                // First trading day after a weekend/holiday (>= 2 calendar days since last quote) BEFORE session opens.
+                if (daysSinceQuote >= 2L && winStartEpochDay == nowEpochDay && nowSec < winStartSec) {
+                    return true
+                }
+                // Stale window from a prior day (e.g. Friday cache not yet refreshed on Monday 00:50 EST):
+                // stay calm until the exchange's earliest open hour.
+                if (daysSinceQuote >= 2L && winStartEpochDay < nowEpochDay && isBeforeEarliestOpen(nowZdt.hour, nowZdt.minute, zone)) {
+                    return true
+                }
+            } else if (daysSinceQuote >= 2L && isBeforeEarliestOpen(nowZdt.hour, nowZdt.minute, zone)) {
+                // Providers without tradingWindowStartSec (e.g. Twelve Data): stay calm on Monday/post-holiday pre-open.
+                return true
+            }
+        } else if (dow == DayOfWeek.MONDAY && isBeforeEarliestOpen(nowZdt.hour, nowZdt.minute, zone)) {
+            return true
         }
+
         return false
     }
 
-    private fun resolveTimeZone(exchangeTz: String?, ticker: String): TimeZone {
-        if (!exchangeTz.isNullOrBlank()) return TimeZone.getTimeZone(exchangeTz)
+    private fun isBeforeEarliestOpen(hour: Int, minute: Int, zone: ZoneId): Boolean {
+        val mins = hour * 60 + minute
+        val openMins = when (zone.id) {
+            "America/New_York" -> 4 * 60       // US pre-market 04:00 ET
+            "Asia/Hong_Kong" -> 9 * 60         // HKEX pre-open 09:00 HKT
+            "Asia/Shanghai" -> 9 * 60 + 15     // SSE/SZSE call auction 09:15 CST
+            "Asia/Tokyo" -> 9 * 60             // TSE 09:00 JST
+            "Europe/London" -> 8 * 60          // LSE 08:00 GMT/BST
+            else -> 8 * 60
+        }
+        return mins < openMins
+    }
+
+    private fun resolveZoneId(exchangeTz: String?, ticker: String): ZoneId {
+        if (!exchangeTz.isNullOrBlank()) {
+            return runCatching { ZoneId.of(exchangeTz) }.getOrElse { ZoneId.of("America/New_York") }
+        }
         val upper = ticker.uppercase(Locale.US)
         val id = when {
             upper.endsWith(".HK") || upper.endsWith(":HKEX") -> "Asia/Hong_Kong"
@@ -121,10 +169,8 @@ internal object MarketCalendar {
             upper.endsWith(".AX") -> "Australia/Sydney"
             else -> "America/New_York"
         }
-        return TimeZone.getTimeZone(id)
+        return ZoneId.of(id)
     }
-
-    private fun dayKey(cal: Calendar): Int = cal.get(Calendar.YEAR) * 1000 + cal.get(Calendar.DAY_OF_YEAR)
 }
 
 internal object WidgetRenderer {
